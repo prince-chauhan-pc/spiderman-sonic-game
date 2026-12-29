@@ -298,6 +298,20 @@
     position: fixed; inset: 0; width: 100%; height: 100%;
     pointer-events: none; z-index: 25;
   }
+  /* Cinematic radial speed lines during Web-Swing / Dash / Boost! */
+  #speed-lines {
+    position: fixed; inset: 0; pointer-events: none; z-index: 12;
+    opacity: 0; transition: opacity 0.18s ease;
+    background: repeating-conic-gradient(
+      from 0deg at 50% 48%,
+      rgba(255,255,255,0) 0deg 8deg,
+      rgba(255,255,255,0.28) 8deg 9.3deg
+    );
+    -webkit-mask-image: radial-gradient(circle at 50% 48%, transparent 44%, black 88%);
+    mask-image: radial-gradient(circle at 50% 48%, transparent 44%, black 88%);
+  }
+  #speed-lines.on { opacity: 1; animation: speedPulse 0.18s linear infinite alternate; }
+  @keyframes speedPulse { from { transform: scale(1); } to { transform: scale(1.045); } }
 
   /* Top-right buttons stay neatly inside on narrow phones */
   @media (max-width: 560px) {
@@ -348,6 +362,7 @@
   </div>
 </div>
 <canvas id="game-canvas"></canvas>
+<div id="speed-lines"></div>
 <canvas id="confetti-canvas"></canvas>
 
 <!-- HUD -->
@@ -372,6 +387,7 @@
     </div>
 
     <div class="top-btns">
+      <button class="icon-btn" id="suit-btn" title="Suit">👔</button>
       <button class="icon-btn small-text" id="lang-btn" title="Language">EN</button>
       <button class="icon-btn" id="music-btn" title="Music">🎵</button>
       <button class="icon-btn" id="sound-btn" title="Sound">🔊</button>
@@ -421,6 +437,7 @@
       <button class="pick-pill active-spidey" id="pick-spidey">🕸️ स्पाइडरमैन</button>
       <button class="pick-pill" id="pick-sonic">💨 सोनिक</button>
       <button class="pick-pill active-speed" id="pick-speed">🐢 आराम से</button>
+      <button class="pick-pill" id="pick-suit">👔 Classic</button>
     </div>
     <button class="play-cta" id="play-btn">▶ खेलो!</button>
     <div class="hint-line" id="hint-line">बटन दबाएँ या स्क्रीन पर स्वाइप करें • कोई Game Over नहीं!</div>
@@ -525,6 +542,9 @@
   let lang = 'hi';
   let speedMode = 'slow'; // 'slow' (ideal for 4-year-old) or 'fast'
   let activeHeroType = 'spidey'; // 'spidey' or 'sonic'
+  let suitIndex = 0; // 0: Classic | 1: Iron/Movie | 2: Black/Super
+  const SUIT_LABELS = ['👔 Classic', '🤖 Iron', '⚡ Super'];
+  let boostTimer = 0;
   let stageIndex = 0; // cycles 0, 1, 2
   const STAGE_LENGTH = 560; // ~50-70 seconds run — perfect attention span for age 4!
   const LANE_WIDTH = 2.8;
@@ -1031,26 +1051,64 @@
   const camera = new THREE.PerspectiveCamera(54, getVW() / Math.max(1, getVH()), 0.2, 220);
   camera.position.set(0, 4.4, 9.2);
 
-  // Studio-warm sunlight + sky/ground bounce for Pixar movie realism
-  const hemiLight = new THREE.HemisphereLight('#b5e2ff', '#4ea84e', 0.78);
+  // Studio-warm sunlight + sky/ground bounce + REAL procedural sky reflection map!
+  function buildEnvMap() {
+    const ec = makeCanvas(512, 256);
+    const ex = ec.getContext('2d');
+    const sky = ex.createLinearGradient(0, 0, 0, 256);
+    sky.addColorStop(0.0, '#1e88e5');
+    sky.addColorStop(0.38, '#7ecbff');
+    sky.addColorStop(0.50, '#fff3dc');
+    sky.addColorStop(0.56, '#76b56e');
+    sky.addColorStop(1.0, '#2c3e50');
+    ex.fillStyle = sky;
+    ex.fillRect(0, 0, 512, 256);
+    // Warm specular sun disc for realistic reflections on eyes, cuffs & golden rings!
+    const sg = ex.createRadialGradient(360, 62, 4, 360, 62, 58);
+    sg.addColorStop(0, 'rgba(255,255,240,1)');
+    sg.addColorStop(0.25, 'rgba(255,242,190,0.85)');
+    sg.addColorStop(1, 'rgba(255,220,150,0)');
+    ex.fillStyle = sg;
+    ex.fillRect(0, 0, 512, 256);
+    // Soft bright side rim reflection strip
+    const rg = ex.createRadialGradient(110, 90, 2, 110, 90, 70);
+    rg.addColorStop(0, 'rgba(180,235,255,0.75)');
+    rg.addColorStop(1, 'rgba(180,235,255,0)');
+    ex.fillStyle = rg;
+    ex.fillRect(0, 0, 512, 256);
+    const equirect = new THREE.CanvasTexture(ec);
+    equirect.mapping = THREE.EquirectangularReflectionMapping;
+    equirect.encoding = THREE.sRGBEncoding;
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envRT = pmrem.fromEquirectangular(equirect);
+      scene.environment = envRT.texture;
+      equirect.dispose();
+      pmrem.dispose();
+    } catch (_) {}
+  }
+  buildEnvMap();
+
+  const hemiLight = new THREE.HemisphereLight('#c4e9ff', '#58b35e', 0.85);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight('#fff2cf', 1.32);
+  const sunLight = new THREE.DirectionalLight('#fff4d8', 1.5);
   sunLight.position.set(16, 26, 18);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(1024, 1024);
+  const shadowRes = Math.min(window.devicePixelRatio || 1, 2) >= 1.5 && getVW() > 560 ? 2048 : 1024;
+  sunLight.shadow.mapSize.set(shadowRes, shadowRes);
   sunLight.shadow.camera.near = 4;
   sunLight.shadow.camera.far = 90;
-  sunLight.shadow.camera.left = -18;
-  sunLight.shadow.camera.right = 18;
-  sunLight.shadow.camera.top = 24;
-  sunLight.shadow.camera.bottom = -20;
-  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.camera.left = -16;
+  sunLight.shadow.camera.right = 16;
+  sunLight.shadow.camera.top = 22;
+  sunLight.shadow.camera.bottom = -18;
+  sunLight.shadow.bias = -0.0004;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const rimLight = new THREE.DirectionalLight('#7fd8ff', 0.55);
-  rimLight.position.set(-14, 10, -16);
+  const rimLight = new THREE.DirectionalLight('#7fd8ff', 0.72);
+  rimLight.position.set(-14, 11, -15);
   scene.add(rimLight);
 
   // Shared materials & textures
@@ -1062,37 +1120,58 @@
   const blueFabricTex = makeBlueFabricTex();
   const sonicFurTex = makeSonicFurTex();
 
-  /* ======================== HERO 1: CUTE REALISTIC SPIDER-MAN ======================== */
+  /* ======================== HERO 1: SCULPTED PS5-STYLE SPIDER-MAN ======================== */
   function buildSpiderMan() {
     const root = new THREE.Group();
-    const redMat = new THREE.MeshStandardMaterial({ map: spiderSuitTex, roughness: 0.46, metalness: 0.08 });
-    const chestMat = new THREE.MeshStandardMaterial({ map: spiderChestTex, roughness: 0.44, metalness: 0.1 });
-    const maskMat = new THREE.MeshStandardMaterial({ map: spiderMaskTex, roughness: 0.42, metalness: 0.08 });
-    const blueMat = new THREE.MeshStandardMaterial({ map: blueFabricTex, roughness: 0.5, metalness: 0.06 });
-    const whiteEyeMat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#e8f4ff', emissiveIntensity: 0.25, roughness: 0.18, metalness: 0.05 });
-    const blackRimMat = new THREE.MeshStandardMaterial({ color: '#14151a', roughness: 0.28, metalness: 0.2 });
-    const goldMat = new THREE.MeshStandardMaterial({ color: '#ffca28', roughness: 0.28, metalness: 0.72 });
+    const redMat = new THREE.MeshStandardMaterial({ map: spiderSuitTex, roughness: 0.34, metalness: 0.16, envMapIntensity: 1.15 });
+    const chestMat = new THREE.MeshStandardMaterial({ map: spiderChestTex, roughness: 0.32, metalness: 0.18, envMapIntensity: 1.15 });
+    const maskMat = new THREE.MeshStandardMaterial({ map: spiderMaskTex, roughness: 0.3, metalness: 0.16, envMapIntensity: 1.25 });
+    const blueMat = new THREE.MeshStandardMaterial({ map: blueFabricTex, roughness: 0.42, metalness: 0.14, envMapIntensity: 1.0 });
+    const whiteEyeMat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#eaf6ff', emissiveIntensity: 0.32, roughness: 0.08, metalness: 0.15, envMapIntensity: 1.6 });
+    const blackRimMat = new THREE.MeshStandardMaterial({ color: '#101218', roughness: 0.2, metalness: 0.42, envMapIntensity: 1.4 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: '#ffca28', roughness: 0.2, metalness: 0.88, envMapIntensity: 1.4 });
+    const cuffMat = new THREE.MeshStandardMaterial({ color: '#cfd8e3', metalness: 0.85, roughness: 0.2, envMapIntensity: 1.4 });
+    const ledMat = new THREE.MeshBasicMaterial({ color: '#00e5ff' });
 
     const bodyPivot = new THREE.Group();
     root.add(bodyPivot);
 
-    // Torso (cute heroic proportions)
+    // Sculpted athletic heroic V-taper torso!
     const torso = new THREE.Group();
-    torso.position.y = 0.92;
+    torso.position.y = 0.94;
     bodyPivot.add(torso);
 
-    const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.285, 0.32, 12, 20), redMat);
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.325, 24, 18), redMat);
+    chest.scale.set(1.1, 0.96, 0.82);
+    chest.position.y = 0.11;
     chest.castShadow = true;
-    chest.scale.set(1.06, 1.0, 0.88);
     torso.add(chest);
+
+    // Tapered athletic waist / core
+    const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.215, 0.34, 20), blueMat);
+    waist.position.y = -0.11;
+    waist.scale.set(1.02, 1.0, 0.86);
+    waist.castShadow = true;
+    torso.add(waist);
+
+    // Red center abdominal strip
+    const absStrip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.39), redMat);
+    absStrip.position.y = -0.11;
+    torso.add(absStrip);
+
+    // Sculpted collarbone & chest armor contour
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.045, 10, 22), redMat);
+    collar.rotation.x = Math.PI / 2 - 0.12;
+    collar.position.set(0, 0.34, 0.01);
+    torso.add(collar);
 
     // Crisp Spider emblem texture decal on chest AND back (always dead-center!)
     const emblemCanvas = makeCanvas(256, 256);
     const ectx = emblemCanvas.getContext('2d');
     ectx.clearRect(0, 0, 256, 256);
     ectx.translate(128, 128);
-    ectx.fillStyle = '#111217';
-    ectx.strokeStyle = '#111217';
+    ectx.fillStyle = '#0e1015';
+    ectx.strokeStyle = '#0e1015';
     ectx.lineWidth = 10;
     ectx.lineCap = 'round';
     ectx.beginPath(); ectx.ellipse(0, -16, 16, 22, 0, 0, Math.PI * 2); ectx.fill();
@@ -1107,104 +1186,123 @@
     });
     const emblemMat = new THREE.MeshBasicMaterial({ map: configureTex(emblemCanvas, 1, 1, true), transparent: true, depthWrite: false });
     const frontEmblem = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.32), emblemMat);
-    frontEmblem.position.set(0, 0.08, 0.258);
-    const backEmblem = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34), emblemMat);
-    backEmblem.position.set(0, 0.08, -0.258);
+    frontEmblem.position.set(0, 0.12, 0.275);
+    const backEmblem = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.36), emblemMat);
+    backEmblem.position.set(0, 0.12, -0.275);
     backEmblem.rotation.y = Math.PI;
     torso.add(frontEmblem, backEmblem);
 
-    // Blue side waist bands
-    const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.27, 18, 14), blueMat);
-    pelvis.scale.set(1.06, 0.75, 0.95);
-    pelvis.position.y = -0.22;
+    // Sculpted hips + belt
+    const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.245, 20, 14), blueMat);
+    pelvis.scale.set(1.06, 0.72, 0.9);
+    pelvis.position.y = -0.27;
     pelvis.castShadow = true;
     torso.add(pelvis);
 
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.275, 0.07, 20), redMat);
-    belt.position.y = -0.14;
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.242, 0.236, 0.068, 20), redMat);
+    belt.position.y = -0.18;
     torso.add(belt);
-    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, 0.06), goldMat);
-    buckle.position.set(0, -0.14, 0.265);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.075, 0.06), goldMat);
+    buckle.position.set(0, -0.18, 0.22);
     torso.add(buckle);
 
-    // Neck
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.14, 14), redMat);
-    neck.position.y = 0.34;
+    // Muscular sculpted neck
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.125, 0.16, 16), redMat);
+    neck.position.y = 0.39;
     torso.add(neck);
 
-    // Head (slightly big & adorable Pixar-style hero!)
+    // Sculpted PS5-style Spider-Man head (clean uniform web lines, zero mouth-pole artifact!)
     const head = new THREE.Group();
-    head.position.y = 0.58;
+    head.position.y = 0.65;
     torso.add(head);
 
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.35, 28, 24), maskMat);
-    skull.scale.set(0.96, 1.06, 1.02);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.34, 32, 26), maskMat);
+    skull.scale.set(0.93, 1.1, 0.99);
     skull.rotation.y = -Math.PI * 0.5;
     skull.castShadow = true;
     head.add(skull);
 
-    // Expressive angled white Spider-Man eyes (both front faces clearly visible!)
+    // Subtle heroic chin/jaw using uniform red suit web (no radial pole on face!)
+    const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.21, 22, 16), redMat);
+    jaw.scale.set(0.86, 0.82, 0.88);
+    jaw.position.set(0, -0.175, 0.115);
+    head.add(jaw);
+
+    // Expressive PS5-style angular white Spider-Man lenses (squint dynamically during action!)
     function makeEye(side) {
       const eg = new THREE.Group();
-      const rim = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 14), blackRimMat);
-      rim.scale.set(1.18, 0.74, 0.35);
+      const rim = new THREE.Mesh(new THREE.SphereGeometry(0.142, 24, 16), blackRimMat);
+      rim.scale.set(1.24, 0.72, 0.32);
       eg.add(rim);
-      const lens = new THREE.Mesh(new THREE.SphereGeometry(0.112, 20, 14), whiteEyeMat);
-      lens.scale.set(1.12, 0.68, 0.38);
-      lens.position.z = 0.018;
+      const lens = new THREE.Mesh(new THREE.SphereGeometry(0.118, 24, 16), whiteEyeMat);
+      lens.scale.set(1.16, 0.64, 0.36);
+      lens.position.set(side * 0.008, -0.004, 0.019);
       eg.add(lens);
-      eg.position.set(side * 0.148, 0.04, 0.305);
-      eg.rotation.z = side * -0.28;
-      eg.rotation.y = side * 0.38;
+      // Inner mechanical shutter rim detail
+      const shutter = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.012, 8, 20), blackRimMat);
+      shutter.scale.set(1.15, 0.63, 1);
+      shutter.position.z = 0.036;
+      eg.add(shutter);
+      eg.position.set(side * 0.138, 0.035, 0.295);
+      eg.rotation.z = side * -0.34;
+      eg.rotation.y = side * 0.36;
       return eg;
     }
     const leftEye = makeEye(-1);
     const rightEye = makeEye(1);
     head.add(leftEye, rightEye);
 
-    // Arms
+    // Heroic sculpted arms with deltoids + web-shooters + LED dot!
     function makeArm(side) {
       const pivot = new THREE.Group();
-      pivot.position.set(side * 0.33, 0.2, 0);
-      const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 12), redMat);
+      pivot.position.set(side * 0.365, 0.22, 0);
+      const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.128, 18, 14), redMat);
+      shoulder.scale.set(1.04, 0.96, 0.96);
       shoulder.castShadow = true;
       pivot.add(shoulder);
-      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.19, 8, 14), blueMat);
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, 0.19, 10, 16), blueMat);
       upper.position.y = -0.17;
       upper.castShadow = true;
       pivot.add(upper);
-      const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.082, 0.2, 8, 14), redMat);
-      fore.position.y = -0.39;
+      const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.21, 10, 16), redMat);
+      fore.position.y = -0.4;
       fore.castShadow = true;
       pivot.add(fore);
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.092, 14, 12), redMat);
-      hand.position.y = -0.53;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.088, 16, 12), redMat);
+      hand.scale.set(0.95, 1.08, 0.78);
+      hand.position.y = -0.54;
       pivot.add(hand);
-      // Web shooter silver cuff
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.086, 0.04, 12), new THREE.MeshStandardMaterial({ color: '#c0c8d4', metalness: 0.7, roughness: 0.25 }));
-      cuff.position.y = -0.45;
+      // Web shooter silver cuff + glowing blue web sensor
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.084, 0.048, 16), cuffMat);
+      cuff.position.y = -0.46;
       pivot.add(cuff);
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 8), ledMat);
+      led.position.set(side * 0.06, -0.46, 0.065);
+      pivot.add(led);
       torso.add(pivot);
       return pivot;
     }
     const leftArm = makeArm(-1);
     const rightArm = makeArm(1);
 
-    // Legs
+    // Athletic legs with knee pads & sculpted heroic boots
     function makeLeg(side) {
       const pivot = new THREE.Group();
-      pivot.position.set(side * 0.155, -0.25, 0);
-      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.22, 10, 14), blueMat);
+      pivot.position.set(side * 0.145, -0.29, 0);
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.106, 0.22, 10, 16), blueMat);
       thigh.position.y = -0.18;
       thigh.castShadow = true;
       pivot.add(thigh);
-      const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.22, 10, 14), redMat);
-      boot.position.y = -0.44;
+      const knee = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), redMat);
+      knee.position.set(0, -0.32, 0.04);
+      pivot.add(knee);
+      const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.092, 0.23, 10, 16), redMat);
+      boot.position.y = -0.46;
       boot.castShadow = true;
       pivot.add(boot);
-      const foot = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 12), redMat);
-      foot.scale.set(0.95, 0.62, 1.48);
-      foot.position.set(0, -0.59, 0.08);
+      const foot = new THREE.Mesh(new THREE.SphereGeometry(0.112, 18, 12), redMat);
+      foot.scale.set(0.92, 0.56, 1.56);
+      foot.position.set(0, -0.61, 0.09);
       foot.castShadow = true;
       pivot.add(foot);
       torso.add(pivot);
@@ -1219,18 +1317,19 @@
     shadow.position.y = 0.03;
     root.add(shadow);
 
-    // Soft rainbow aura ring for Team-Up mode
+    // Soft glowing aura ring for Team-Up mode
     const aura = new THREE.Mesh(
-      new THREE.TorusGeometry(0.75, 0.075, 12, 32),
+      new THREE.TorusGeometry(0.78, 0.075, 12, 32),
       new THREE.MeshBasicMaterial({ color: '#ffbe0b', transparent: true, opacity: 0 })
     );
-    aura.position.y = 0.9;
+    aura.position.y = 0.92;
     root.add(aura);
 
     return {
       type: 'spidey', root, bodyPivot, torso, head,
       leftArm, rightArm, leftLeg, rightLeg,
       eyes: [leftEye, rightEye], shadow, aura, spinBall: null,
+      mats: { redMat, blueMat, maskMat, whiteEyeMat, goldMat, emblemMat },
       blinkTimer: 2 + Math.random() * 2.5
     };
   }
@@ -1285,17 +1384,26 @@
     skull.castShadow = true;
     head.add(skull);
 
-    // Iconic 6 swept-back 3D quills! (Looks unmistakable from behind while running!)
+    // Smooth curved organic swept-back 3D quills (movie-style Lathe silhouette!)
+    const quillPts = [];
+    for (let i = 0; i <= 10; i++) {
+      const t = i / 10;
+      const r = Math.max(0.008, Math.sin(t * Math.PI * 0.85) * 0.19 * (1 - t * 0.55) + (1 - t) * 0.13);
+      quillPts.push(new THREE.Vector2(r, t * 0.78));
+    }
+    const curvedQuillGeo = new THREE.LatheGeometry(quillPts, 16);
+    curvedQuillGeo.translate(0, -0.05, 0);
     const quillSpecs = [
-      [0, 0.18, -0.36, 0.19, 0.62, -1.05, 0],
-      [0, -0.02, -0.4, 0.17, 0.58, -1.42, 0],
-      [-0.22, 0.08, -0.32, 0.15, 0.52, -1.24, 0.48],
-      [0.22, 0.08, -0.32, 0.15, 0.52, -1.24, -0.48],
-      [-0.26, -0.12, -0.26, 0.13, 0.44, -1.56, 0.56],
-      [0.26, -0.12, -0.26, 0.13, 0.44, -1.56, -0.56]
+      [0, 0.22, -0.22, 1.08, 1.08, -1.08, 0],
+      [0, 0.0, -0.25, 1.0, 1.0, -1.42, 0],
+      [-0.22, 0.1, -0.2, 0.86, 0.92, -1.24, 0.44],
+      [0.22, 0.1, -0.2, 0.86, 0.92, -1.24, -0.44],
+      [-0.24, -0.1, -0.18, 0.72, 0.78, -1.52, 0.5],
+      [0.24, -0.1, -0.18, 0.72, 0.78, -1.52, -0.5]
     ];
-    quillSpecs.forEach(([x, y, z, r, h, rx, rz]) => {
-      const q = new THREE.Mesh(new THREE.ConeGeometry(r, h, 14), furMat);
+    quillSpecs.forEach(([x, y, z, sr, sh, rx, rz]) => {
+      const q = new THREE.Mesh(curvedQuillGeo, furMat);
+      q.scale.set(sr, sh, sr);
       q.position.set(x, y, z);
       q.rotation.set(rx, 0, rz);
       q.castShadow = true;
@@ -1453,6 +1561,7 @@
       type: 'sonic', root, bodyPivot, torso, head,
       leftArm, rightArm, leftLeg, rightLeg,
       eyes: [leftEye, rightEye], shadow, aura, spinBall,
+      mats: { furMat, greenEyeMat, shoeRedMat },
       blinkTimer: 1.8 + Math.random() * 2.5
     };
   }
@@ -1508,10 +1617,11 @@
   const itemGroup = new THREE.Group();
   scene.add(itemGroup);
   const clouds = [];
+  const birds = [];
   const lampAnchors = [];
   let roadMesh = null, groundLeft = null, groundRight = null, rainbowArch = null, sunDisc = null, finishGroup = null, trophyMesh = null;
 
-  let collectibles = []; // { mesh, type: 'ring'|'star'|'balloon'|'spring'|'toy', x, y, z, lane, taken, baseY, phase, shadow }
+  let collectibles = []; // { mesh, type: 'ring'|'star'|'balloon'|'spring'|'toy'|'boost', x, y, z, lane, taken, baseY, phase, shadow }
 
   const ringGeo = new THREE.TorusGeometry(0.46, 0.115, 14, 28);
   const ringMat = new THREE.MeshStandardMaterial({ color: '#ffcb05', metalness: 0.88, roughness: 0.18, emissive: '#ff9d00', emissiveIntensity: 0.25 });
@@ -1595,6 +1705,7 @@
     clearGroup(propsGroup);
     clearGroup(itemGroup);
     clouds.length = 0;
+    birds.length = 0;
     lampAnchors.length = 0;
     collectibles = [];
 
@@ -1743,6 +1854,22 @@
       clouds.push(cl);
     }
 
+    // Peaceful gliding birds across the sky!
+    const birdMat = new THREE.MeshBasicMaterial({ color: mode === 2 ? '#4a2c2a' : '#2f3e4f', side: THREE.DoubleSide });
+    for (let i = 0; i < 14; i++) {
+      const bg = new THREE.Group();
+      const wGeo = new THREE.PlaneGeometry(0.95, 0.24);
+      const wL = new THREE.Mesh(wGeo, birdMat);
+      wL.position.x = -0.45;
+      const wR = new THREE.Mesh(wGeo, birdMat);
+      wR.position.x = 0.45;
+      bg.add(wL, wR);
+      bg.position.set((Math.random() - 0.5) * 44, 10 + Math.random() * 9, -20 - i * 38);
+      bg.userData = { wL, wR, speed: 1.5 + Math.random() * 1.4, phase: Math.random() * 6 };
+      propsGroup.add(bg);
+      birds.push(bg);
+    }
+
     // GRAND PARTY FINISH ARCH!
     finishGroup = new THREE.Group();
     finishGroup.position.set(0, 0, -STAGE_LENGTH);
@@ -1860,6 +1987,27 @@
     collectibles.push({ mesh: g, shadow: null, type: 'spring', x, y: 0.4, z, baseY: 0, phase: 0, taken: false });
   }
 
+  function addBoostPad(x, z) {
+    const g = new THREE.Group();
+    const plate = new THREE.Mesh(
+      new THREE.BoxGeometry(2.15, 0.06, 4.0),
+      new THREE.MeshStandardMaterial({ color: '#00b4d8', emissive: '#0096c7', emissiveIntensity: 0.7, roughness: 0.2, metalness: 0.5 })
+    );
+    plate.position.y = 0.04;
+    g.add(plate);
+    const arrowMat = new THREE.MeshBasicMaterial({ color: '#fff176' });
+    for (let i = -1; i <= 1; i++) {
+      const ch = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.85, 3), arrowMat);
+      ch.rotation.x = -Math.PI / 2;
+      ch.scale.set(1.5, 1, 0.14);
+      ch.position.set(0, 0.09, i * 1.15);
+      g.add(ch);
+    }
+    g.position.set(x, 0, z);
+    itemGroup.add(g);
+    collectibles.push({ mesh: g, shadow: null, type: 'boost', x, y: 0.15, z, baseY: 0, phase: 0, taken: false });
+  }
+
   function addToyBlock(x, z, col) {
     const mat = new THREE.MeshStandardMaterial({ map: makeToyFaceTex(col), roughness: 0.42, metalness: 0.05 });
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.35, 1.25), mat);
@@ -1899,11 +2047,12 @@
         for (let i = 0; i < 3; i++) addRing(LANES[safeIdx], 1.05, z - i * 3.4);
         addStar(lx, 2.95, z - 3); // rewarding to jump right over it!
       } else if (pattern === 3) {
-        // Diagonal fun zig-zag rings across all 3 lanes!
+        // Diagonal fun zig-zag rings across all 3 lanes + THRILLING SPEED BOOST PAD!
+        addBoostPad(LANES[1], z - 1.0);
         addRing(LANES[0], 1.05, z);
-        addRing(LANES[1], 1.25, z - 3.6);
-        addStar(LANES[1], 2.1, z - 7.2);
-        addRing(LANES[2], 1.05, z - 10.8);
+        addRing(LANES[1], 1.25, z - 4.2);
+        addStar(LANES[1], 2.1, z - 7.8);
+        addRing(LANES[2], 1.05, z - 11.4);
         addBalloon(LANES[0], 2.1, z - 8, balloonCols[(Math.abs(z) + 2) % balloonCols.length]);
       } else {
         // Triple joyful row!
@@ -1986,9 +2135,54 @@
   const hudHeroDot = document.getElementById('hud-hero-dot');
   const hudHeroName = document.getElementById('hud-hero-name');
   const teamBanner = document.getElementById('team-banner');
+  const speedLines = document.getElementById('speed-lines');
   const praisePop = document.getElementById('praise-pop');
   const titleOverlay = document.getElementById('title-overlay');
   const victoryOverlay = document.getElementById('victory-overlay');
+
+  function applySuitLook() {
+    if (!spidey || !sonic || !spidey.mats || !sonic.mats) return;
+    if (suitIndex === 0) {
+      spidey.mats.redMat.map = spiderSuitTex; spidey.mats.redMat.color.set('#ffffff'); spidey.mats.redMat.metalness = 0.16; spidey.mats.redMat.roughness = 0.34;
+      spidey.mats.blueMat.map = blueFabricTex; spidey.mats.blueMat.color.set('#ffffff'); spidey.mats.blueMat.metalness = 0.14; spidey.mats.blueMat.roughness = 0.42;
+      spidey.mats.maskMat.map = spiderMaskTex; spidey.mats.maskMat.color.set('#ffffff'); spidey.mats.maskMat.metalness = 0.16;
+      spidey.mats.whiteEyeMat.color.set('#ffffff');
+      spidey.mats.whiteEyeMat.emissive.set('#eaf6ff');
+      sonic.mats.furMat.map = sonicFurTex; sonic.mats.furMat.color.set('#ffffff'); sonic.mats.furMat.emissive.set('#000000'); sonic.mats.furMat.emissiveIntensity = 0;
+      sonic.mats.greenEyeMat.color.set('#14c95c');
+    } else if (suitIndex === 1) {
+      // Iron Spider metallic red/gold + Movie Electric Sonic!
+      spidey.mats.redMat.map = spiderSuitTex; spidey.mats.redMat.color.set('#ff4747'); spidey.mats.redMat.metalness = 0.62; spidey.mats.redMat.roughness = 0.22;
+      spidey.mats.blueMat.map = null; spidey.mats.blueMat.color.set('#ffca28'); spidey.mats.blueMat.metalness = 0.85; spidey.mats.blueMat.roughness = 0.2;
+      spidey.mats.maskMat.map = spiderMaskTex; spidey.mats.maskMat.color.set('#ff5c5c'); spidey.mats.maskMat.metalness = 0.58;
+      spidey.mats.whiteEyeMat.color.set('#d9faff');
+      spidey.mats.whiteEyeMat.emissive.set('#00e5ff');
+      sonic.mats.furMat.map = null; sonic.mats.furMat.color.set('#1da1ff'); sonic.mats.furMat.emissive.set('#0077cc'); sonic.mats.furMat.emissiveIntensity = 0.25;
+      sonic.mats.greenEyeMat.color.set('#00ffe5');
+    } else {
+      // Symbiote Black Spider-Man + Golden Super Sonic!
+      spidey.mats.redMat.map = null; spidey.mats.redMat.color.set('#1e232d'); spidey.mats.redMat.metalness = 0.45; spidey.mats.redMat.roughness = 0.24;
+      spidey.mats.blueMat.map = null; spidey.mats.blueMat.color.set('#14171f'); spidey.mats.blueMat.metalness = 0.42; spidey.mats.blueMat.roughness = 0.26;
+      spidey.mats.maskMat.map = null; spidey.mats.maskMat.color.set('#1e232d'); spidey.mats.maskMat.metalness = 0.48;
+      spidey.mats.whiteEyeMat.color.set('#ffffff');
+      spidey.mats.whiteEyeMat.emissive.set('#ffffff');
+      sonic.mats.furMat.map = null; sonic.mats.furMat.color.set('#ffd426'); sonic.mats.furMat.emissive.set('#ff9900'); sonic.mats.furMat.emissiveIntensity = 0.28;
+      sonic.mats.greenEyeMat.color.set('#ff3b30');
+    }
+    spidey.mats.redMat.needsUpdate = true;
+    spidey.mats.blueMat.needsUpdate = true;
+    spidey.mats.maskMat.needsUpdate = true;
+    sonic.mats.furMat.needsUpdate = true;
+    const ps = document.getElementById('pick-suit');
+    if (ps) ps.textContent = SUIT_LABELS[suitIndex];
+  }
+  function cycleSuit() {
+    suitIndex = (suitIndex + 1) % 3;
+    applySuitLook();
+    sfxSwitch();
+    showPraise(SUIT_LABELS[suitIndex]);
+    spawnBurst(activeHeroType === 'spidey' ? spidey.root.position.x : sonic.root.position.x, 1.1, activeHeroType === 'spidey' ? spidey.root.position.z : sonic.root.position.z, suitIndex === 2 ? '#ffd166' : '#00d4ff', 10, 4.2);
+  }
 
   function showPraise(msg) {
     praisePop.textContent = msg;
@@ -2123,13 +2317,14 @@
   function startRun() {
     ensureAudio();
     startMusic();
-    rings = 0; stars = 0; teamCharge = 0; teamUpTimer = 0;
+    rings = 0; stars = 0; teamCharge = 0; teamUpTimer = 0; boostTimer = 0;
     distance = 0; targetLane = 1; heroX = 0; heroY = 0; heroVY = 0;
     jumpsLeft = 2; webSwingTimer = 0; dashTimer = 0; boingTimer = 0;
     shakeTimer = 0; flipAngle = 0; isFlipping = false; buddyLane = 2; buddyX = LANES[2];
     confetti = [];
     webLine.visible = false;
     teamBanner.style.display = 'none';
+    if (speedLines) speedLines.classList.remove('on');
     titleOverlay.classList.add('hidden');
     victoryOverlay.classList.add('hidden');
     hud.className = 'hud';
@@ -2205,6 +2400,8 @@
   bindTap('pick-spidey', () => { activeHeroType = 'spidey'; sfxSwitch(); applyUI(); });
   bindTap('pick-sonic', () => { activeHeroType = 'sonic'; sfxSwitch(); applyUI(); });
   bindTap('pick-speed', () => { speedMode = speedMode === 'slow' ? 'fast' : 'slow'; playTone(600, 0.08, 'sine', 0.08, 760, 0); applyUI(); });
+  bindTap('pick-suit', cycleSuit);
+  bindTap('suit-btn', cycleSuit);
   bindTap('play-btn', startRun);
   bindTap('next-btn', () => { stageIndex = (stageIndex + 1) % 3; startRun(); });
   bindTap('lang-btn', () => { lang = lang === 'hi' ? 'en' : 'hi'; applyUI(); });
@@ -2266,9 +2463,11 @@
 
   /* ======================== HERO ANIMATION HELPER ======================== */
   function animateHero(hero, dt, opts) {
-    // Blinking eyes for Pixar-cute life!
+    // Blinking eyes + PS5-style heroic lens squint when jumping/swinging/boosting!
     hero.blinkTimer -= dt;
-    const eyeScaleY = (hero.blinkTimer < 0.12 && hero.blinkTimer > 0) ? 0.12 : 1.0;
+    const isBlinking = hero.blinkTimer < 0.12 && hero.blinkTimer > 0;
+    const squint = (opts.swinging || opts.fast || opts.spinning) ? 0.72 : (opts.celebrate ? 1.12 : 1.0);
+    const eyeScaleY = isBlinking ? 0.1 : squint;
     if (hero.blinkTimer <= 0) hero.blinkTimer = 2.4 + Math.random() * 2.8;
     hero.eyes.forEach(e => { e.scale.y = eyeScaleY; });
 
@@ -2378,6 +2577,7 @@
   /* ======================== MAIN GAME LOOP ======================== */
   let lastT = performance.now();
   buildWorld(0);
+  applySuitLook();
   applyUI();
 
   function tick(now) {
@@ -2386,10 +2586,17 @@
     lastT = now;
     worldTime += dt;
 
-    // Gentle clouds & rotating trophy
+    // Gentle clouds, gliding birds & rotating trophy
     clouds.forEach(c => {
       c.position.x += c.userData.speed * dt;
       if (c.position.x > 55) c.position.x = -55;
+    });
+    birds.forEach(b => {
+      b.position.x += b.userData.speed * dt;
+      if (b.position.x > 34) b.position.x = -34;
+      const flap = Math.sin(worldTime * 7 + b.userData.phase) * 0.48;
+      b.userData.wL.rotation.z = flap;
+      b.userData.wR.rotation.z = -flap;
     });
     if (trophyMesh) trophyMesh.rotation.y += dt * 1.4;
 
@@ -2428,35 +2635,41 @@
     const buddyHero = activeHeroType === 'spidey' ? sonic : spidey;
 
     if (state === 'title') {
-      // Both adorable heroes stand side-by-side smiling and waving directly at camera!
+      if (speedLines) speedLines.classList.remove('on');
+      // PlayStation-style slow heroic showcase sweep showing BOTH detailed faces clearly!
       collectibles.forEach(it => { if (it.type === 'ring' && it.z > -6) it.mesh.rotation.y += dt * 2.4; });
       const isNarrow = camera.aspect < 0.9;
-      const sway = Math.sin(worldTime * 0.45) * (isNarrow ? 0.14 : 0.85);
-      spidey.root.position.set(isNarrow ? -0.82 : -1.15, 0, 0);
-      spidey.root.rotation.y = 0.22;
-      sonic.root.position.set(isNarrow ? 0.82 : 1.15, 0, 0);
-      sonic.root.rotation.y = -0.22;
-      animateHero(spidey, dt, { y: 0, waveIdle: true, auraOn: false });
-      animateHero(sonic, dt, { y: 0, waveIdle: true, auraOn: false });
-      const camZ = isNarrow ? Math.max(9.8, 5.4 / Math.max(0.42, camera.aspect)) : 5.6;
-      camera.position.set(sway, isNarrow ? 2.15 : 1.95, camZ);
-      camera.lookAt(0, isNarrow ? 0.95 : 1.0, 0);
+      const sway = Math.sin(worldTime * 0.55) * (isNarrow ? 0.28 : 1.05);
+      spidey.root.position.set(isNarrow ? -0.78 : -1.08, 0, 0);
+      spidey.root.rotation.y = 0.26 + Math.sin(worldTime * 0.6) * 0.08;
+      sonic.root.position.set(isNarrow ? 0.78 : 1.08, 0, 0);
+      sonic.root.rotation.y = -0.26 + Math.sin(worldTime * 0.6 + 1) * 0.08;
+      animateHero(spidey, dt, { y: 0, waveIdle: true, auraOn: suitIndex === 2 });
+      animateHero(sonic, dt, { y: 0, waveIdle: true, auraOn: suitIndex === 2 });
+      const camZ = isNarrow ? Math.max(8.4, 4.9 / Math.max(0.42, camera.aspect)) : 4.7;
+      camera.position.set(sway, isNarrow ? 1.85 : 1.72, camZ);
+      camera.lookAt(0, isNarrow ? 1.1 : 1.2, 0);
+      camera.fov += (52 - camera.fov) * Math.min(1, dt * 6);
+      camera.updateProjectionMatrix();
       sunLight.target.position.set(0, 0, 0);
       renderer.render(scene, camera);
       return;
     }
 
     if (state === 'victory') {
-      // Both heroes stand right under the trophy dancing & waving!
+      if (speedLines) speedLines.classList.remove('on');
+      // Close-up heroic victory celebration showing BOTH faces under the golden trophy!
       const fz = -STAGE_LENGTH - 2.2;
-      spidey.root.position.set(-1.15, 0, fz);
-      spidey.root.rotation.y = 0.14;
-      sonic.root.position.set(1.15, 0, fz);
-      sonic.root.rotation.y = -0.14;
+      spidey.root.position.set(-1.02, 0, fz);
+      spidey.root.rotation.y = 0.22;
+      sonic.root.position.set(1.02, 0, fz);
+      sonic.root.rotation.y = -0.22;
       animateHero(spidey, dt, { y: 0, celebrate: true, auraOn: true });
       animateHero(sonic, dt, { y: 0, celebrate: true, auraOn: true });
-      camera.position.set(Math.sin(worldTime * 0.8) * 1.4, 2.4, fz + 6.4);
-      camera.lookAt(0, 1.4, fz - 1.5);
+      camera.position.set(Math.sin(worldTime * 0.9) * 1.15, 1.9, fz + 4.8);
+      camera.lookAt(0, 1.32, fz - 0.5);
+      camera.fov += (50 - camera.fov) * Math.min(1, dt * 6);
+      camera.updateProjectionMatrix();
       sunLight.position.set(12, 20, fz + 14);
       sunLight.target.position.set(0, 0, fz);
       renderer.render(scene, camera);
@@ -2466,13 +2679,16 @@
     /* ---------- ACTIVE PLAYING ---------- */
     const baseSpeed = speedMode === 'slow' ? 9.6 : 13.8;
     let speed = baseSpeed;
-    if (dashTimer > 0) { dashTimer -= dt; speed = baseSpeed * 1.58; }
-    if (webSwingTimer > 0) { webSwingTimer -= dt; speed = baseSpeed * 1.42; }
+    if (boostTimer > 0) { boostTimer -= dt; speed = baseSpeed * 1.72; }
+    if (dashTimer > 0) { dashTimer -= dt; speed = Math.max(speed, baseSpeed * 1.58); }
+    if (webSwingTimer > 0) { webSwingTimer -= dt; speed = Math.max(speed, baseSpeed * 1.42); }
     if (teamUpTimer > 0) {
       teamUpTimer -= dt;
-      speed = baseSpeed * 1.55;
+      speed = Math.max(speed, baseSpeed * 1.62);
       if (teamUpTimer <= 0) { teamBanner.style.display = 'none'; applyUI(); }
     }
+    const isZooming = boostTimer > 0 || dashTimer > 0 || webSwingTimer > 0 || teamUpTimer > 0;
+    if (speedLines) speedLines.classList.toggle('on', isZooming);
     if (boingTimer > 0) boingTimer -= dt;
     if (shakeTimer > 0) shakeTimer -= dt;
 
@@ -2548,9 +2764,9 @@
       webLine.visible = false;
     }
 
-    // Sparkle trail when dashing / team up
-    if ((dashTimer > 0 || teamUpTimer > 0) && Math.random() < 0.75) {
-      spawnBurst(heroX + (Math.random() - 0.5) * 0.5, heroY + 0.6, hz + 0.4, teamUpTimer > 0 ? '#ffd166' : '#00d4ff', 1, 2.2);
+    // Sparkle trail when dashing / boosting / team up
+    if ((dashTimer > 0 || boostTimer > 0 || teamUpTimer > 0) && Math.random() < 0.8) {
+      spawnBurst(heroX + (Math.random() - 0.5) * 0.5, heroY + 0.6, hz + 0.4, teamUpTimer > 0 ? '#ffd166' : (boostTimer > 0 ? '#00f5ff' : '#00d4ff'), 1, 2.4);
     }
 
     // Animate both heroes
@@ -2628,6 +2844,14 @@
           spawnBurst(it.mesh.position.x, it.mesh.position.y, it.mesh.position.z, it.color, 14, 5.8);
           showPraise(TEXT[lang].balloonPop);
           applyUI();
+        } else if (it.type === 'boost') {
+          it.taken = true;
+          boostTimer = 2.0;
+          rings += 3;
+          sfxDash();
+          spawnBurst(heroX, 0.7, hz, '#00f5ff', 14, 6.2);
+          showPraise(lang === 'hi' ? 'सुपर बूस्ट! ⚡' : 'TURBO BOOST! ⚡');
+          applyUI();
         } else if (it.type === 'spring') {
           it.taken = true;
           heroVY = 16.5;
@@ -2662,16 +2886,20 @@
     progressFill.style.width = prog + '%';
     progressRunner.style.left = prog + '%';
 
-    // Smooth cinematic trailing camera (automatically pulls back slightly on narrow phones!)
+    // Smooth cinematic trailing camera with dynamic FOV & lane-banking!
     const mobZ = camera.aspect < 0.9 ? 2.6 : 0;
     const shakeX = shakeTimer > 0 ? Math.sin(worldTime * 60) * 0.16 : 0;
     const camTargetX = heroX * 0.58 + shakeX;
-    const camTargetY = 3.85 + Math.min(2.6, heroY * 0.52);
-    const camTargetZ = hz + (dashTimer > 0 ? 9.8 : 8.5) + mobZ;
+    const camTargetY = 3.75 + Math.min(2.6, heroY * 0.52);
+    const camTargetZ = hz + (isZooming ? 10.2 : 8.2) + mobZ;
+    const targetFOV = isZooming ? 66 : 54;
+    camera.fov += (targetFOV - camera.fov) * Math.min(1, dt * 6.5);
+    camera.updateProjectionMatrix();
     camera.position.x += (camTargetX - camera.position.x) * Math.min(1, dt * 6.5);
     camera.position.y += (camTargetY - camera.position.y) * Math.min(1, dt * 5.0);
     camera.position.z += (camTargetZ - camera.position.z) * Math.min(1, dt * 9.0);
-    camera.lookAt(heroX * 0.32, 1.35 + heroY * 0.38, hz - 7.5);
+    camera.lookAt(heroX * 0.32, 1.38 + heroY * 0.38, hz - 7.5);
+    camera.rotation.z = (heroX - LANES[targetLane]) * 0.018;
 
     // Move shadow light along with the hero so shadows stay razor-crisp everywhere!
     sunLight.position.set(heroX + 16, 26, hz + 18);
